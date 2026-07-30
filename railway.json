@@ -3,6 +3,6 @@
     "deploy": {
         "startCommand": "python bot.py",
         "restartPolicyType": "ALWAYS",
-        "overlapSeconds": "0"
+        "overlapSeconds": 0
     }
 }
