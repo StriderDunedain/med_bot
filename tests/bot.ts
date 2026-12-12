@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { open, seal, change } from "../src/vault.ts";
-import { tick, user, local } from "../src/model.ts";
+import { tick, user, local, acknowledge } from "../src/model.ts";
 import { handle } from "../src/dialog.ts";
 import worker from "../src/index.ts";
 const key = btoa("a".repeat(32)),
@@ -286,6 +286,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
   await submit("9:30");
   missing = false;
   await submit("", "toggle:2");
+  await submit("/menu");
   assert.deepEqual(calls, [
     ["sendMessage", undefined],
     ["editMessageText", 41],
@@ -297,6 +298,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
     ["sendMessage", undefined],
     ["deleteMessage", 104],
     ["editMessageText", 42],
+    ["sendMessage", undefined],
   ]);
 });
 test("timezone stays in settings and out of course navigation", () => {
@@ -488,4 +490,42 @@ test("preview does not consume letters, later rescheduling works on the same day
   call("/morning");
   call("9:05");
   assert.match(tick(s, ids, now + 300000)[0].text, /Hi/);
+});
+test("night is independent, accepts midnight and delivers a personal letter", () => {
+  const { s, call } = setup();
+  const f = s["34"];
+  call("/night", "", "34");
+  call("00:00", "", "34");
+  call("", "consent", "34");
+  call("", "letter:night");
+  call("Sleep well");
+  assert.equal(f.queue.length, 0);
+  const at = Date.parse("2026-12-14T23:00Z");
+  const [note] = tick(s, ["34"], at);
+  assert.match(note.text, /Sleep well/);
+  assert.ok(note.gif);
+  assert.equal(tick(s, ["34"], at).length, 0);
+  acknowledge(s, note);
+  assert.equal(f.night.queue.length, 0);
+  assert.equal(f.night.last, "2026-12-15");
+  assert.equal(f.last, "");
+});
+test("only owner can send, confirmation is single use and checks consent again", () => {
+  const { s, call } = setup();
+  const f = s["34"];
+  call("", "consent", "34");
+  call("/send");
+  call("Hi");
+  const token = "deliver:" + s["12"].outgoing.token;
+  assert.ok(call("", token, "34").every((n) => n.to === "34"));
+  const result = call("", token);
+  assert.equal(result[0].to, "34");
+  assert.match(result[0].text, /Hi/);
+  assert.ok(call("", token).every((n) => n.to === "12"));
+  call("/send");
+  call("Second");
+  const second = "deliver:" + s["12"].outgoing.token;
+  call("", "consent", "34");
+  assert.ok(call("", second).every((n) => n.to === "12"));
+  assert.equal(f.letters, false);
 });

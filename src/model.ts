@@ -10,7 +10,8 @@ export const morningGifs = [
       ),
   ),
 ];
-import { greetings, gifs } from "./messages.ts";
+const dayGifs = morningGifs;
+import { greetings as dayTexts, gifs, nights } from "./messages.ts";
 export type Med = {
   id: string;
   name: string;
@@ -34,6 +35,9 @@ type Event = {
 };
 type User = {
   panel?: number;
+  night?: Greeting;
+  outgoing?: { token: string; text: string };
+
   reviewing?: boolean;
   selectedDays?: string;
   zone: string;
@@ -60,6 +64,14 @@ type User = {
   draft: Partial<Med>;
   seen: number[];
 };
+type Greeting = Pick<
+  User,
+  "morning" | "morningChanged" | "pending" | "queue" | "last" | "bag" | "gifBag"
+>;
+export function bedtime(u: User): Greeting {
+  return (u.night ??= { morning: "", queue: [], last: "", bag: [] });
+}
+export const nightGifs = gifs;
 export type State = Record<string, User>;
 export type Out = {
   to: string;
@@ -67,6 +79,7 @@ export type Out = {
   buttons: string[][];
   gif?: string;
   lease?: string;
+  night?: boolean;
 };
 export const msg = (to: string, text: string, ...buttons: string[][]): Out => ({
   to,
@@ -195,81 +208,88 @@ export function tick(state: State, allowed: string[], now: number) {
         out.push(note);
       }
     }
-    const pending = u.pending;
-    if (
-      pending &&
-      (pending.day !== day ||
-        pending.slot !== u.morning ||
-        (pending.letter &&
-          (!u.letters ||
-            !u.queue.some(
-              (l) => "💌 Письмо от друга\n" + l.text === pending.text,
-            ))))
-    )
-      delete u.pending;
-    if (!u.morning || u.last === day) continue;
-    // Allow delayed cron runs, without sending yesterday's greeting.
     const current = recent[0].parts[1];
-    const minute = (t: string) =>
-      Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-    const late = minute(current) - minute(u.morning);
-    if (
-      !u.pending &&
-      late >= 0 &&
-      late < 30 &&
-      now - late * 60000 + 59999 >= (u.morningChanged ?? 0)
-    ) {
-      const letter = u.letters ? u.queue.find((l) => l.date <= day) : undefined;
-      let text: string;
-      if (letter) text = "💌 Письмо от друга\n" + letter.text;
-      else {
-        if (!u.bag.length) u.bag = greetings.map((_, i) => i);
-        const [index] = u.bag.splice(
-          Math.floor(Math.random() * u.bag.length),
-          1,
-        );
-        text = greetings[index] ?? greetings[0];
-      }
-      u.pending = {
-        day,
-        slot: u.morning,
-        lease: "",
-        retryAt: now,
-        attempts: 0,
-        text,
-        letter: !!letter,
-      };
-    }
-    const job = u.pending;
-    if (
-      job &&
-      late >= 0 &&
-      late < 45 &&
-      job.attempts < 3 &&
-      now >= job.retryAt
-    ) {
-      job.lease = uid();
-      job.retryAt = now + 120000;
-      job.attempts++;
-      const note = msg(to, job.text);
-      note.lease = job.lease;
-      out.push(note);
-      // Retry as plain text if the animation request failed or timed out.
-      if (job.attempts === 1 && morningGifs.length) {
-        u.gifBag = u.gifBag?.filter((link) => morningGifs.includes(link)) ?? [];
-        if (!u.gifBag.length) u.gifBag = [...morningGifs];
-        out[out.length - 1].gif = u.gifBag.splice(
-          Math.floor(Math.random() * u.gifBag.length),
-          1,
-        )[0];
-      }
-    }
+    greet(u, u.letters, false, day, current, now, to, out);
+    if (u.night) greet(u.night, u.letters, true, day, current, now, to, out);
   }
   return out;
 }
+function greet(
+  u: Greeting,
+  letters: boolean,
+  night: boolean,
+  day: string,
+  current: string,
+  now: number,
+  to: string,
+  out: Out[],
+) {
+  const greetings = night ? nights : dayTexts;
+  const morningGifs = night ? nightGifs : dayGifs;
+  const pending = u.pending;
+  if (
+    pending &&
+    (pending.day !== day ||
+      pending.slot !== u.morning ||
+      (pending.letter &&
+        (!letters ||
+          !u.queue.some(
+            (l) => "💌 Письмо от друга\n" + l.text === pending.text,
+          ))))
+  )
+    delete u.pending;
+  if (!u.morning || u.last === day) return;
+  // Allow delayed cron runs, without sending yesterday's greeting.
 
+  const minute = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  const late = minute(current) - minute(u.morning);
+  if (
+    !u.pending &&
+    late >= 0 &&
+    late < 30 &&
+    now - late * 60000 + 59999 >= (u.morningChanged ?? 0)
+  ) {
+    const letter = letters ? u.queue.find((l) => l.date <= day) : undefined;
+    let text: string;
+    if (letter) text = "💌 Письмо от друга\n" + letter.text;
+    else {
+      if (!u.bag.length) u.bag = greetings.map((_, i) => i);
+      const [index] = u.bag.splice(Math.floor(Math.random() * u.bag.length), 1);
+      text = greetings[index] ?? greetings[0];
+    }
+    u.pending = {
+      day,
+      slot: u.morning,
+      lease: "",
+      retryAt: now,
+      attempts: 0,
+      text,
+      letter: !!letter,
+    };
+  }
+  const job = u.pending;
+  if (job && late >= 0 && late < 45 && job.attempts < 3 && now >= job.retryAt) {
+    job.lease = uid();
+    job.retryAt = now + 120000;
+    job.attempts++;
+    const note = msg(to, job.text);
+    note.lease = job.lease;
+    note.night = night;
+    out.push(note);
+    // Retry as plain text if the animation request failed or timed out.
+    if (job.attempts === 1 && morningGifs.length) {
+      u.gifBag = u.gifBag?.filter((link) => morningGifs.includes(link)) ?? [];
+      if (!u.gifBag.length) u.gifBag = [...morningGifs];
+      out[out.length - 1].gif = u.gifBag.splice(
+        Math.floor(Math.random() * u.gifBag.length),
+        1,
+      )[0];
+    }
+  }
+}
 export function acknowledge(state: State, note: Out) {
-  const u = state[note.to];
+  const u = note.night ? state[note.to]?.night : state[note.to];
+  if (!u) return;
   const job = u?.pending;
   if (!job || job.lease !== note.lease) return;
   if (job.letter) {

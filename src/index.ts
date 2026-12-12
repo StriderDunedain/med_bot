@@ -1,6 +1,6 @@
 import { change } from "./vault.ts";
 import { acknowledge, tick, type State, type Out } from "./model.ts";
-import { commands, handle } from "./dialog.ts";
+import { commandsFor, handle } from "./dialog.ts";
 interface Env {
   DB: D1Database;
   DATA_KEY: string;
@@ -174,7 +174,9 @@ export default {
       ids.includes(to)
     ) {
       const now = Date.now();
-      const text = cb ? "" : (message.text?.trim() ?? "");
+      const text = cb
+        ? ""
+        : (message.text?.trim() ?? "").replace(/^\/(\w+)@\w+$/, "/$1");
       const action = cb?.data ?? "";
       if (cb && action.startsWith("reveal:")) {
         const label = await change(
@@ -196,6 +198,7 @@ export default {
           // Reminder actions belong to their own message, never the navigation panel.
           const separate =
             text === "/testmorning" ||
+            text === "/testnight" ||
             /^(ok|skip|later|custom):/.test(action) ||
             (!cb &&
               !text.startsWith("/") &&
@@ -208,7 +211,7 @@ export default {
           )
             return { notes: [], panel: undefined, separate, stale: true };
           const panel =
-            separate || text === "/start"
+            separate || text.startsWith("/")
               ? undefined
               : cb
                 ? message.message_id
@@ -241,12 +244,27 @@ export default {
       if (notes.length && ["/start", "/help"].includes(text)) {
         const result = await api(env, "setMyCommands", {
           scope: { type: "chat", chat_id: to },
-          commands,
+          commands: commandsFor(to === ids[0]),
         });
         if (result.status !== 200)
           console.warn("Command registration failed", result.status);
       }
+      let letterFailed = false;
       for (const note of notes) {
+        if (note.to !== to) {
+          // Recipient messages must never edit either user's navigation panel.
+          if (
+            to !== ids[0] ||
+            note.to !== ids[1] ||
+            !action.startsWith("deliver:")
+          )
+            continue;
+          letterFailed = !(await send(env, note));
+          continue;
+        }
+        if (letterFailed)
+          note.text =
+            "⚠️ Telegram не подтвердил отправку. Проверь, дошло ли письмо, прежде чем отправлять повторно.";
         const next = await send(env, note, panel);
         // Preserve the reply if the next prompt could not be delivered.
         if (next && cleanInput) {
@@ -277,17 +295,17 @@ export default {
       notes.map(async (note) => {
         if (note.lease)
           console.info(
-            "Morning delivery started",
+            "Greeting delivery started",
             note.gif ? "animation" : "text",
           );
         const delivered = await send(env, note);
         if (!note.lease) return;
         if (!delivered) {
-          console.warn("Morning delivery unconfirmed");
+          console.warn("Greeting delivery unconfirmed");
           return;
         }
         await change(env.DB, env.DATA_KEY, (s: State) => acknowledge(s, note));
-        console.info("Morning delivery accepted");
+        console.info("Greeting delivery accepted");
       }),
     );
   },

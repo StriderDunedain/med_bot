@@ -1,5 +1,8 @@
 import {
   morningGifs,
+  bedtime,
+  nightGifs,
+  uid,
   user,
   msg,
   date,
@@ -17,12 +20,22 @@ export const commands = [
   ["history", "История приёмов"],
   ["names", "Показывать названия в напоминаниях"],
   ["hide", "Скрыть названия в напоминаниях"],
+  ["night", "Настроить пожелания на ночь"],
+  ["testnight", "Проверить вечернее сообщение"],
   ["testmorning", "Проверить утреннее сообщение"],
   ["morning", "Настроить пожелания"],
   ["settings", "Настройки"],
   ["cancel", "Отменить ввод"],
   ["help", "Все команды"],
 ].map(([command, description]) => ({ command, description }));
+export const commandsFor = (owner: boolean) =>
+  owner
+    ? [
+        ...commands,
+        { command: "send", description: "Написать подруге" },
+        { command: "letters", description: "Запланировать письмо" },
+      ]
+    : commands;
 export function handle(
   s: State,
   ids: string[],
@@ -43,19 +56,23 @@ export function handle(
     u.step = step;
     return say(t, ...rows, ["Отмена|menu"]);
   };
+  const owner = to === ids[0];
   const friend = to === ids[0] ? s[ids[1]] : undefined;
   const menu = (title = "🌿 Твоё расписание") => {
     u.step = "";
     u.draft = {};
+    delete u.outgoing;
     return say(
       title +
         "\n\n💊 Курсов: " +
         u.meds.length +
         "   ·   🌤 Утро: " +
-        (u.morning || "выкл."),
+        (u.morning || "выкл.") +
+        "   ·   🌙 Ночь: " +
+        (u.night?.morning || "выкл."),
       ["➕ Добавить|add", "💊 Лекарства|list"],
       ["🗓 История|history", "⚙️ Настройки|settings"],
-      ...(friend?.letters && friend.morning ? [["💌 Письма|letters"]] : []),
+      ...(owner ? [["💌 Письма|letters"]] : []),
     );
   };
   if (
@@ -64,6 +81,16 @@ export function handle(
     !["/start", "/delete"].includes(text)
   ) {
     const command = text.slice(1);
+    if (command === "testnight")
+      return [
+        {
+          ...msg(
+            to,
+            "🌙 Сладких снов! Это проверка. Расписание и письма не изменились.",
+          ),
+          gif: nightGifs[Math.floor(Math.random() * nightGifs.length)],
+        },
+      ];
     if (command === "testmorning")
       return [
         {
@@ -74,14 +101,17 @@ export function handle(
           gif: morningGifs[Math.floor(Math.random() * morningGifs.length)],
         },
       ];
-    if (!commands.some((c) => c.command === command))
+    if (!commandsFor(owner).some((c) => c.command === command))
       return say("Не знаю такую команду. Список команд — /help.");
     u.step = "";
     u.draft = {};
+    delete u.outgoing;
     action = command === "meds" ? "list" : command;
     if (command === "help")
       return say(
-        commands.map((c) => "/" + c.command + " — " + c.description).join("\n"),
+        commandsFor(owner)
+          .map((c) => "/" + c.command + " — " + c.description)
+          .join("\n"),
         ["🏠 Меню|menu"],
       );
     if (command === "today") {
@@ -115,6 +145,10 @@ export function handle(
   if (!action && u.step === "erase" && text === "УДАЛИТЬ") {
     if (friend) {
       friend.queue = [];
+      if (friend.night) {
+        friend.night.queue = [];
+        if (friend.night.pending?.letter) delete friend.night.pending;
+      }
       if (friend.pending?.letter) delete friend.pending;
     }
     delete s[to];
@@ -123,6 +157,7 @@ export function handle(
   if (["settings", "list", "history", "view", "letters"].includes(a)) {
     u.step = "";
     u.draft = {};
+    delete u.outgoing;
   }
   if (a === "settings")
     return say(
@@ -135,7 +170,11 @@ export function handle(
           ? "🔒 В напоминаниях названия скрыты. Нажми 👁, чтобы увидеть название."
           : "👁 В напоминаниях видны названия. Они могут появиться на экране блокировки.") +
         "\nРасписание и история всегда показывают названия.",
-      ["Часовой пояс|zone", "Время утра|morning"],
+      ["Часовой пояс|zone"],
+      [
+        "🌤 Утро|morning",
+        "🌙 Ночь · " + (u.night?.morning || "выкл.") + "|night",
+      ],
       [u.quiet ? "👁 Показывать названия|names" : "🔒 Скрыть названия|hide"],
       ...(to === ids[1]
         ? [["Письма от друга: " + (u.letters ? "да" : "нет") + "|consent"]]
@@ -154,11 +193,15 @@ export function handle(
     u.letters = !u.letters;
     if (!u.letters) {
       u.queue = [];
+      if (u.night) {
+        u.night.queue = [];
+        if (u.night.pending?.letter) delete u.night.pending;
+      }
       if (u.pending?.letter) delete u.pending;
     }
     return menu(
       u.letters
-        ? "Письма разрешены. Настрой время утра."
+        ? "Письма разрешены. Они могут прийти сразу или вместе с утренним и вечерним пожеланием."
         : "Письма отключены, очередь очищена.",
     );
   }
@@ -177,21 +220,67 @@ export function handle(
           : "") +
         "\nПроверить сейчас: /testmorning\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.",
     );
-  if (a === "letters" && friend?.letters && friend.morning)
-    return say(
-      "Письма: " +
-        friend.queue.map((l) => l.date + " " + l.text.slice(0, 30)).join("\n"),
-      ["Следующее утро|letter:next", "Случайное утро|letter:random"],
-      ["Указать дату|letter:date"],
-      ["Назад|menu"],
-    );
-  if (a === "letter" && friend?.letters) {
-    const [d, t] = local(now, friend.zone);
-    const earliest = plus(d, Number(t >= friend.morning));
-    if (id === "date")
-      return ask("letterdate", "Дата ГГГГ-ММ-ДД, начиная с " + earliest);
+  if (a === "night")
     return ask(
-      "letter:" +
+      "night",
+      "🌙 Спокойной ночи\nСейчас " +
+        current +
+        " · Расписание: " +
+        (u.night?.morning || "выкл.") +
+        "\nВо сколько пожелать спокойной ночи? Например, 23:30. Отключить — 0. Полночь — 00:00.\nПроверить: /testnight",
+    );
+  if (["letters", "letter", "send", "deliver"].includes(a)) {
+    if (!owner) return expired();
+    if (!friend?.letters)
+      return menu(
+        "Для писем подруга должна разрешить «Письма от друга» в /settings.",
+      );
+    if (a === "send")
+      return ask(
+        "compose",
+        "💌 Напиши сообщение до 1000 символов. Перед отправкой покажу черновик.",
+      );
+    if (a === "deliver") {
+      if (u.step !== "confirm" || !u.outgoing || u.outgoing.token !== id)
+        return expired();
+      const note = msg(ids[1], "💌 Письмо от друга\n" + u.outgoing.text);
+      return [note, ...menu("✅ Письмо отправлено")];
+    }
+    if (a === "letters")
+      return say(
+        "💌 Письма\n" +
+          [
+            ...friend.queue.map(
+              (l) => "🌤 " + l.date + " " + l.text.slice(0, 20),
+            ),
+            ...(friend.night?.queue ?? []).map(
+              (l) => "🌙 " + l.date + " " + l.text.slice(0, 20),
+            ),
+          ].join("\n") +
+          "\nВыбери отправку сейчас или вместе с включённым пожеланием.",
+        ["💌 Сейчас|send"],
+        ...(friend.morning
+          ? [
+              ["Следующее утро|letter:next", "Случайное утро|letter:random"],
+              ["Дата утром|letter:date"],
+            ]
+          : []),
+        ...(friend.night?.morning
+          ? [["Ближайшая ночь|letter:night", "Дата на ночь|letter:nightdate"]]
+          : []),
+        ["Назад|menu"],
+      );
+    const night = id.startsWith("night");
+    const slot = night ? friend.night?.morning : friend.morning;
+    if (!slot) return expired();
+    const [d, t] = local(now, friend.zone);
+    const earliest = plus(d, Number(t >= slot));
+    const prefix = night ? "nightletter" : "letter";
+    if (id.endsWith("date"))
+      return ask(prefix + "date", "Дата ГГГГ-ММ-ДД, начиная с " + earliest);
+    return ask(
+      prefix +
+        ":" +
         plus(earliest, id === "random" ? Math.floor(Math.random() * 14) : 0),
       "Напиши послание (до 1000 символов)",
     );
@@ -317,6 +406,34 @@ export function handle(
           u.zone +
           "\nВремя в расписании осталось прежним.",
       );
+    case "night": {
+      const t = value === "0" ? "" : clock(value);
+      if (t === null)
+        return ask(
+          "night",
+          "Введи время, например 22:30, или 0 для отключения.",
+        );
+      const n = bedtime(u);
+      if (n.morning !== t) {
+        if (t && t > current && n.last === today) n.last = "";
+        delete n.pending;
+        n.morningChanged = now;
+      }
+      n.morning = t;
+      return menu(
+        t
+          ? "🌙 Пожелание спокойной ночи каждый день в " + t
+          : "Вечерние пожелания отключены",
+      );
+    }
+    case "compose":
+      if (!friend?.letters) return menu("Письма отключены.");
+      if (value.length > 1000)
+        return ask("compose", "Сократи сообщение до 1000 символов.");
+      u.outgoing = { token: uid(), text: value };
+      return ask("confirm", "💌 Отправить сейчас?\n\n" + value, [
+        "Отправить|deliver:" + u.outgoing.token,
+      ]);
     case "morning": {
       const t = value === "0" ? "" : clock(value);
       if (t === null)
@@ -340,26 +457,38 @@ export function handle(
           : "Утренние сообщения отключены",
       );
     }
-    case "letterdate":
+    case "nightletterdate":
+    case "letterdate": {
+      const night = u.step === "nightletterdate";
+      if (!friend?.letters || !date(value)) return bad();
+      const slot = night ? friend.night?.morning : friend.morning;
+      const [d, t] = local(now, friend.zone);
+      if (!slot || value < plus(d, Number(t >= slot))) return bad();
+      return ask(
+        (night ? "nightletter:" : "letter:") + value,
+        "Напиши послание (до 1000 символов)",
+      );
+    }
+    default: {
+      const [kind, day] = u.step.split(":");
+      const target =
+        kind === "nightletter"
+          ? friend?.night
+          : kind === "letter"
+            ? friend
+            : undefined;
       if (
         !friend?.letters ||
-        !date(value) ||
-        value < local(now, friend.zone)[0]
+        !target?.morning ||
+        !day ||
+        !date(day) ||
+        value.length > 1000 ||
+        target.queue.length >= 50
       )
         return bad();
-      return ask("letter:" + value, "Напиши послание (до 1000 символов)");
-    default:
-      if (
-        u.step.startsWith("letter:") &&
-        friend?.letters &&
-        friend.morning &&
-        value.length <= 1000 &&
-        friend.queue.length < 50
-      ) {
-        friend.queue.push({ date: u.step.slice(7), text: value });
-        friend.queue.sort((x, y) => x.date.localeCompare(y.date));
-        return menu("Письмо в очереди");
-      }
-      return bad();
+      target.queue.push({ date: day, text: value });
+      target.queue.sort((x, y) => x.date.localeCompare(y.date));
+      return menu("Письмо в очереди · " + day);
+    }
   }
 }
