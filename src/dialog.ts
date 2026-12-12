@@ -1,27 +1,5 @@
-import {
-  user,
-  msg,
-  time,
-  date,
-  local,
-  plus,
-  uid,
-  type State,
-  type Med,
-  type Out,
-} from "./model.ts";
-export const modes = ["Простое", "С отметкой", "Повтор через 10 мин"];
-const summary = (m: Med) =>
-  [
-    m.name,
-    m.times.join(", "),
-    "Дни (1 = пн): " + m.days,
-    m.start + " → " + (m.end || "∞"),
-    modes[m.mode],
-    m.paused ? "На паузе" : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+import { user, msg, date, local, plus, type State, type Out } from "./model.ts";
+import { clock, course, summary } from "./course.ts";
 export function handle(
   s: State,
   ids: string[],
@@ -43,19 +21,25 @@ export function handle(
     return say(t, ...rows, ["Отмена|menu"]);
   };
   const friend = to === ids[0] ? s[ids[1]] : undefined;
-  const menu = (title = "Главное меню") => {
+  const menu = (title = "🌿 Твоё расписание") => {
     u.step = "";
     u.draft = {};
     return say(
-      title,
+      title +
+        "\n\n💊 Курсов: " +
+        u.meds.length +
+        "   ·   🌤 Утро: " +
+        (u.morning || "выкл.") +
+        "\n🌍 " +
+        u.zone,
       ["➕ Добавить|add", "💊 Лекарства|list"],
-      ["История|history", "Настройки|settings"],
+      ["🗓 История|history", "⚙️ Настройки|settings"],
       ...(friend?.letters && friend.morning ? [["💌 Письма|letters"]] : []),
     );
   };
   const [a, id, arg] = action.split(":");
-  const bad = () => say("Не получилось. Проверь ввод или нажми /cancel.");
-  const expired = () => say("Кнопка устарела. /start");
+  const bad = () => say("Проверь ввод и попробуй ещё раз.", ["🏠 Меню|menu"]);
+  const expired = () => say("Эта кнопка уже не действует. Открой /menu.");
   if (["/start", "/cancel", "/menu"].includes(text) || a === "menu")
     return menu();
   if (text === "/delete")
@@ -65,9 +49,13 @@ export function handle(
     delete s[to];
     return say("Данные удалены.");
   }
+  if (["settings", "list", "history", "view", "letters"].includes(a)) {
+    u.step = "";
+    u.draft = {};
+  }
   if (a === "settings")
     return say(
-      "Часовой пояс: " +
+      "⚙️ Настройки\n\n🌍 Часовой пояс: " +
         u.zone +
         "\nУтро: " +
         (u.morning || "выкл") +
@@ -94,7 +82,11 @@ export function handle(
   }
   if (a === "zone") return ask("zone", "Часовой пояс, например Europe/Vienna");
   if (a === "morning")
-    return ask("morning", "Время ЧЧ:ММ или 0 для отключения");
+    return ask(
+      "morning",
+      "🌤 Доброе утро\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.\n🌍 " +
+        u.zone,
+    );
   if (a === "letters" && friend?.letters && friend.morning)
     return say(
       "Письма: " +
@@ -121,12 +113,17 @@ export function handle(
         .slice(-30)
         .reverse()
         .map((e) => e.when + " " + e.name + " — " + e.status)
-        .join("\n") || "Пока пусто",
+        .join("\n") ||
+        "🗓 Здесь появятся приёмы с отслеживанием. Включи отметки в настройках курса.",
       ["Назад|menu"],
     );
   if (a === "list")
     return say(
-      "Курсы · " + u.zone,
+      u.meds.length
+        ? "💊 Мои курсы · " +
+            u.zone +
+            "\nВыбери курс, чтобы изменить расписание или сделать паузу."
+        : "🌱 Здесь появятся твои курсы. Добавим первый?",
       ...u.meds.map((m) => [
         (m.paused ? "⏸ " : "") +
           m.name +
@@ -135,21 +132,29 @@ export function handle(
           "|view:" +
           m.id,
       ]),
-      ["Назад|menu"],
+      ["➕ Добавить|add", "🏠 Меню|menu"],
     );
   const m = u.meds.find((m) => m.id === id);
   if (a === "view" && m)
     return say(
       summary(m),
-      ["Изменить|edit:" + id, "Пауза / продолжить|pause:" + id],
-      ["Удалить|remove:" + id],
+      [
+        "✏️ Изменить|edit:" + id,
+        (m.paused ? "▶️ Продолжить" : "⏸ Пауза") + "|pause:" + id,
+      ],
+      ["🗑 Удалить|remove:" + id],
       ["Назад|list"],
     );
   if (a === "pause" && m) {
     m.paused = !m.paused;
     m.activeFrom = now;
     for (const e of u.events) if (e.med === id) e.next = 0;
-    return menu(m.paused ? "Пауза" : "Курс возобновлён");
+    return menu(
+      m.name +
+        (m.paused
+          ? " — напоминания приостановлены."
+          : " — напоминания снова включены."),
+    );
   }
   if (a === "remove" && m)
     return say("Удалить " + m.name + " и историю?", [
@@ -159,15 +164,7 @@ export function handle(
   if (a === "delete" && m) {
     u.meds = u.meds.filter((x) => x !== m);
     u.events = u.events.filter((e) => e.med !== id);
-    return menu("Удалено");
-  }
-  if (a === "add" || (a === "edit" && m)) {
-    if (!m && u.meds.length >= 20) return say("Лимит — 20 курсов.");
-    u.draft = m ? { ...m } : {};
-    return ask(
-      "name",
-      "Название лекарства" + (m ? " (сейчас " + m.name + ")" : ""),
-    );
+    return menu("🗑 " + m.name + " — курс и история удалены.");
   }
   if (
     ["ok", "skip", "later", "custom"].includes(a) ||
@@ -178,7 +175,9 @@ export function handle(
     if (a === "ok" || a === "skip") {
       e.next = 0;
       e.status = a === "ok" ? "Принято" : "Пропуск";
-      return say(e.status);
+      return say(
+        (a === "ok" ? "✅ Приём отмечен" : "Пропуск отмечен") + " · " + e.when,
+      );
     }
     if (
       !u.meds.some(
@@ -202,17 +201,14 @@ export function handle(
     if (!a) u.step = "";
     return say("Напомню через " + n + " мин.");
   }
-  const d = u.draft;
   if (
-    action &&
-    !(
-      a === "choose" &&
-      id === u.step &&
-      ["days", "start", "duration", "mode"].includes(id)
+    action ||
+    ["name", "times", "days", "start", "duration", "mode", "review"].includes(
+      u.step,
     )
   )
-    return expired();
-  const value = a === "choose" ? arg : text;
+    return course(u, to, today, now, text, action);
+  const value = text.trim();
   if (!value) return bad();
   switch (u.step) {
     case "zone":
@@ -223,11 +219,25 @@ export function handle(
         return bad();
       }
       u.zone = value;
-      return menu("Сохранено");
-    case "morning":
-      if (value !== "0" && !time(value)) return bad();
-      u.morning = value === "0" ? "" : value;
-      return menu("Сохранено");
+      return menu(
+        "🌍 Часовой пояс изменён: " +
+          u.zone +
+          "\nВремя в расписании осталось прежним.",
+      );
+    case "morning": {
+      const t = value === "0" ? "" : clock(value);
+      if (t === null)
+        return ask(
+          "morning",
+          "🌤 Не удалось разобрать время. Попробуй 8:30 или 0 для отключения.",
+        );
+      u.morning = t;
+      return menu(
+        t
+          ? "🌤 Утренние сообщения каждый день в " + t + " · " + u.zone
+          : "Утренние сообщения отключены",
+      );
+    }
     case "letterdate":
       if (
         !friend?.letters ||
@@ -236,65 +246,6 @@ export function handle(
       )
         return bad();
       return ask("letter:" + value, "Напиши послание (до 1000 символов)");
-    case "name":
-      if (value.length > 50 || /[|\n]/.test(value)) return bad();
-      d.name = value;
-      return ask(
-        "times",
-        "Время через запятую, например 09:00, 20:00 · " + u.zone,
-      );
-    case "times": {
-      const times = [...new Set(value.split(",").map((x) => x.trim()))].sort();
-      if (times.length > 8 || !times.every(time)) return bad();
-      d.times = times;
-      return ask(
-        "days",
-        "Введи номера дней подряд (1 = пн, 7 = вс), например 135",
-        ["Ежедневно|choose:days:1234567", "Будни|choose:days:12345"],
-      );
-    }
-    case "days":
-      if (!/^[1-7]{1,7}$/.test(value)) return bad();
-      d.days = [...new Set(value)].sort().join("");
-      return ask("start", "Начало ГГГГ-ММ-ДД", [
-        "Сегодня|choose:start:" + today,
-      ]);
-    case "start":
-      if (!date(value)) return bad();
-      d.start = value;
-      return ask(
-        "duration",
-        "Сколько календарных дней, включая первый?",
-        [
-          "7|choose:duration:7",
-          "14|choose:duration:14",
-          "30|choose:duration:30",
-        ],
-        ["Бессрочно|choose:duration:0"],
-      );
-    case "duration":
-      if (!/^\d{1,4}$/.test(value)) return bad();
-      d.end = +value ? plus(d.start!, +value - 1) : "";
-      if (d.end && d.end < today) return bad();
-      return ask(
-        "mode",
-        "Отслеживание",
-        ...modes.map((x, i) => [x + "|choose:mode:" + i]),
-      );
-    case "mode": {
-      if (!/^[012]$/.test(value)) return bad();
-      if (d.id && !u.meds.some((x) => x.id === d.id))
-        return menu("Курс удалён");
-      const med = {
-        ...d,
-        id: uid(),
-        activeFrom: now,
-        paused: false,
-        mode: +value,
-      } as Med;
-      u.meds = u.meds.filter((x) => x.id !== d.id).concat(med);
-      return menu("Сохранено\n" + summary(med));
-    }
     default:
       if (
         u.step.startsWith("letter:") &&

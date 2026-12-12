@@ -31,6 +31,7 @@ function setup(mode = "2") {
   call("", "add");
   for (const v of ["Secret", "09:00, 13:15", "135", "2026-12-14", "3", mode])
     call(v);
+  call("", "save");
   return { s, call, u: s["12"] };
 }
 test("vault authenticates ciphertext, key and version", async () => {
@@ -170,7 +171,7 @@ test("Telegram receives action codes on tracked GIFs, text fallback and snooze b
         .reply_markup.inline_keyboard.flat()
         .map((b) => b.callback_data),
     );
-    return new Response(null, {
+    return new Response(JSON.stringify({ result: { message_id: 4 } }), {
       status: url.endsWith("sendAnimation") ? 400 : 200,
     });
   });
@@ -187,5 +188,105 @@ test("Telegram receives action codes on tracked GIFs, text fallback and snooze b
       ...[1, 2, 5].map((h) => "later:" + id + ":" + h),
       "custom:" + id,
     ],
+  ]);
+});
+test("course preview normalizes times, validates input and accepts weekday taps", () => {
+  const { u, call } = setup();
+  call("", "add");
+  call("Demo");
+  for (const v of ["24:00", "10:75", "9,,10", "9:5"])
+    assert.match(call(v)[0].text, /⚠️/);
+  call(" 19.30, 0:05,  9, 09:00; 8:30 ");
+  assert.deepEqual(u.draft.times, ["00:05", "08:30", "09:00", "19:30"]);
+  call("", "toggle:5");
+  call("", "toggle:2");
+  call("", "done");
+  call("", "choose:start:2026-12-14");
+  call("", "choose:duration:7");
+  call("", "choose:mode:1");
+  assert.equal(u.meds.length, 1);
+  call("", "save");
+  assert.equal(u.meds[1].days, "25");
+  assert.equal(u.meds[1].end, "2026-12-20");
+});
+test("editing only time retains name, ID, pause and history; cancel discards changes", () => {
+  const { u, call, s } = setup();
+  tick(s, ids, now);
+  const id = u.meds[0].id;
+  call("", "pause:" + id);
+  const original = structuredClone(u.meds[0]);
+  call("", "edit:" + id);
+  call("", "field:name");
+  call("", "keep");
+  call("", "field:times");
+  call("8:15");
+  assert.deepEqual(u.meds[0], original);
+  call("", "save");
+  assert.deepEqual(u.meds[0], { ...original, times: ["08:15"] });
+  assert.equal(u.events[0].med, id);
+  call("", "edit:" + id);
+  call("", "field:name");
+  call("Changed");
+  call("", "menu");
+  assert.equal(u.meds[0].name, "Secret");
+});
+test("Telegram edits the same panel for buttons and typed replies and recovers after deletion", async (t) => {
+  const env = {
+    USER_IDS: ids.join(","),
+    DB: database(),
+    DATA_KEY: key,
+    TELEGRAM_BOT_TOKEN: "mock",
+    WEBHOOK_SECRET: "test",
+  };
+  const calls = [];
+  let missing = false,
+    seq = 0,
+    panel = 40;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const method = url.split("/").pop();
+    if (method === "answerCallbackQuery") return Response.json({});
+    calls.push([method, JSON.parse(opts.body).message_id]);
+    if (method === "sendMessage")
+      return Response.json({ result: { message_id: ++panel } });
+    if (missing)
+      return Response.json(
+        { description: "message to edit not found" },
+        { status: 400 },
+      );
+    return Response.json({ ok: true });
+  });
+  async function submit(text, data) {
+    const message = {
+      from: { id: 12 },
+      chat: { id: 12, type: "private" },
+      text,
+      message_id: panel,
+    };
+    const update = data
+      ? { callback_query: { id: "q", from: message.from, message, data } }
+      : { message };
+    await worker.fetch(
+      new Request("https://test/telegram", {
+        method: "POST",
+        headers: { "X-Telegram-Bot-Api-Secret-Token": "test" },
+        body: JSON.stringify({ ...update, update_id: ++seq }),
+      }),
+      env,
+    );
+  }
+  await submit("/start");
+  await submit("", "add");
+  await submit("Demo");
+  missing = true;
+  await submit("9:30");
+  missing = false;
+  await submit("", "toggle:2");
+  assert.deepEqual(calls, [
+    ["sendMessage", undefined],
+    ["editMessageText", 41],
+    ["editMessageText", 41],
+    ["editMessageText", 41],
+    ["sendMessage", undefined],
+    ["editMessageText", 42],
   ]);
 });

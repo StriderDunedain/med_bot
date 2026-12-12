@@ -20,6 +20,9 @@ type Event = {
   created: number;
 };
 type User = {
+  panel?: number;
+  reviewing?: boolean;
+  selectedDays?: string;
   zone: string;
   quiet: boolean;
   morning: string;

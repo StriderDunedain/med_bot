@@ -29,12 +29,21 @@ async function api(env: Env, method: string, body: object) {
         signal: AbortSignal.timeout(8000),
       },
     );
-    return r.status;
+    if (method === "sendMessage" && r.ok) {
+      const data = await r.json<{ result: { message_id: number } }>();
+      return { status: r.status, id: data.result.message_id };
+    }
+    if (method === "editMessageText" && r.status === 400) {
+      const err = await r.json<{ description?: string }>();
+      if (err.description?.includes("message is not modified"))
+        return { status: 200 };
+    }
+    return { status: r.status };
   } catch {
-    return 0;
+    return { status: 0 };
   }
 }
-async function send(env: Env, o: Out) {
+async function send(env: Env, o: Out, panel?: number) {
   const base = {
     chat_id: o.to,
     reply_markup: {
@@ -46,22 +55,41 @@ async function send(env: Env, o: Out) {
       ),
     },
   };
-  let status = o.gif
-    ? await api(env, "sendAnimation", {
-        ...base,
-        animation: o.gif,
-        caption: o.text,
-      })
-    : 400;
-  if (status === 400)
-    status = await api(env, "sendMessage", {
-      ...base,
-      text: o.text,
-      link_preview_options: { is_disabled: true },
+  const content = {
+    ...base,
+    text: o.text,
+    link_preview_options: { is_disabled: true },
+  };
+  if (panel) {
+    const edit = await api(env, "editMessageText", {
+      ...content,
+      message_id: panel,
     });
-  if (status !== 200) console.error("Telegram delivery failed", status);
+    if (edit.status === 200) return panel;
+    if (edit.status !== 400) {
+      console.error("Menu edit failed", edit.status);
+      return;
+    }
+  }
+  if (o.gif) {
+    const animation = await api(env, "sendAnimation", {
+      ...base,
+      animation: o.gif,
+      caption: o.text,
+    });
+    if (animation.status !== 400) {
+      if (animation.status !== 200)
+        console.error("Animation failed", animation.status);
+      return;
+    }
+  }
+  const sent = await api(env, "sendMessage", content);
+  if (sent.status !== 200)
+    console.error("Telegram delivery failed", sent.status);
+  return sent.id;
 }
 type Message = {
+  message_id: number;
   from?: { id: number };
   chat: { id: number; type: string };
   text?: string;
@@ -96,20 +124,58 @@ export default {
       ids.includes(to)
     ) {
       const now = Date.now();
-      const notes = await change(env.DB, env.DATA_KEY, (s: State) =>
-        handle(
-          s,
-          ids,
-          to,
-          update.update_id,
-          cb ? "" : (message.text?.trim() ?? ""),
-          cb?.data ?? "",
-          now,
-        ),
+      const text = cb ? "" : (message.text?.trim() ?? "");
+      const action = cb?.data ?? "";
+      const { notes, panel, separate, stale, previous } = await change(
+        env.DB,
+        env.DATA_KEY,
+        (s: State) => {
+          const current = s[to];
+          // Reminder actions belong to their own message, never the navigation panel.
+          const separate =
+            /^(ok|skip|later|custom):/.test(action) ||
+            (!cb &&
+              !text.startsWith("/") &&
+              !!current?.step.startsWith("delay:"));
+          if (
+            cb &&
+            !separate &&
+            current?.panel &&
+            current.panel !== message.message_id
+          )
+            return { notes: [], panel: undefined, separate, stale: true };
+          const panel =
+            separate || text === "/start"
+              ? undefined
+              : cb
+                ? message.message_id
+                : current?.panel;
+          const notes = handle(s, ids, to, update.update_id, text, action, now);
+          return {
+            notes,
+            panel,
+            separate,
+            stale: false,
+            previous: current?.panel,
+          };
+        },
       );
       if (cb)
-        await api(env, "answerCallbackQuery", { callback_query_id: cb.id });
-      for (const note of notes) await send(env, note);
+        await api(env, "answerCallbackQuery", {
+          callback_query_id: cb.id,
+          text: stale
+            ? "Старое меню. Отправь /start, чтобы открыть новое."
+            : undefined,
+        });
+      for (const note of notes) {
+        const next = await send(env, note, panel);
+        if (!separate && next && next !== previous)
+          await change(env.DB, env.DATA_KEY, (s: State) => {
+            const user = s[to];
+            if (user && user.seen.at(-1) === update.update_id)
+              user.panel = next;
+          });
+      }
     }
     return new Response("ok");
   },
