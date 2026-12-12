@@ -24,8 +24,11 @@ async function api(env: Env, method: string, body: object) {
       "https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        headers:
+          body instanceof FormData
+            ? undefined
+            : { "content-type": "application/json" },
+        body: body instanceof FormData ? body : JSON.stringify(body),
         signal: AbortSignal.timeout(8000),
       },
     );
@@ -41,6 +44,36 @@ async function api(env: Env, method: string, body: object) {
     return { status: r.status };
   } catch {
     return { status: 0 };
+  }
+}
+// Some short URLs redirect in ways Telegram cannot fetch. Only retry
+// after an explicit rejection, never after an ambiguous send timeout.
+async function uploadMorning(env: Env, link: string, note: Out) {
+  try {
+    const response = await fetch(link, { signal: AbortSignal.timeout(6000) });
+    if (!response.ok || !response.body) return 400;
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 8 * 1024 * 1024) {
+        await reader.cancel();
+        return 400;
+      }
+      chunks.push(value);
+    }
+    const gif = new Blob(chunks, { type: "image/gif" });
+    if (!/^GIF8[79]a$/.test(await gif.slice(0, 6).text())) return 400;
+    const form = new FormData();
+    form.set("chat_id", note.to);
+    form.set("caption", note.text);
+    form.set("animation", gif, "morning.gif");
+    return (await api(env, "sendAnimation", form)).status;
+  } catch {
+    return 400;
   }
 }
 async function send(env: Env, o: Out, panel?: number) {
@@ -77,6 +110,11 @@ async function send(env: Env, o: Out, panel?: number) {
       animation: o.gif,
       caption: o.text,
     });
+    if (animation.status === 400 && o.gif.startsWith("https://tenor.com/")) {
+      animation.status = await uploadMorning(env, o.gif, o);
+      if (animation.status === 400)
+        console.warn("Morning GIF unavailable, sending text");
+    }
     if (animation.status !== 400) {
       if (animation.status !== 200)
         console.error("Animation failed", animation.status);

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.ts",
+    "test": "node --import ./tests/text.mjs --test tests/*.ts",
     "check": "tsc --noEmit",
     "deploy": "wrangler deploy"
   },

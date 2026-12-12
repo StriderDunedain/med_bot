@@ -1,3 +1,11 @@
+import links from "../gif_links.txt";
+export const morningGifs = [
+  ...new Set(
+    links
+      .split(/\s+/)
+      .filter((link) => /^https:\/\/tenor\.com\/[a-zA-Z0-9]+\.gif$/.test(link)),
+  ),
+];
 import { greetings, gifs } from "./messages.ts";
 export type Med = {
   id: string;
@@ -31,6 +39,7 @@ type User = {
   queue: { text: string; date: string }[];
   last: string;
   bag: number[];
+  gifBag?: string[];
   meds: Med[];
   events: Event[];
   step: string;
@@ -185,6 +194,14 @@ export function tick(state: State, allowed: string[], now: number) {
           1,
         )[0];
         out.push(msg(to, greetings[index] ?? greetings[0]));
+      }
+      if (morningGifs.length) {
+        u.gifBag = u.gifBag?.filter((link) => morningGifs.includes(link)) ?? [];
+        if (!u.gifBag.length) u.gifBag = [...morningGifs];
+        out[out.length - 1].gif = u.gifBag.splice(
+          Math.floor(Math.random() * u.gifBag.length),
+          1,
+        )[0];
       }
     }
   }

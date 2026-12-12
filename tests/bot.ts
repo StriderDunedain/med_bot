@@ -395,3 +395,47 @@ test("hidden names only appear in the owner's callback popup", async (t) => {
   assert.equal(answers[0].text, "Secret");
   assert.doesNotMatch(answers[1].text, /Secret/);
 });
+test("morning rotation includes letters without repeating GIFs", () => {
+  const f = user();
+  f.morning = "09:00";
+  f.zone = "UTC";
+  f.letters = true;
+  f.queue = [{ date: "2026-12-14", text: "hello" }];
+  const state = { "34": f };
+  const first = tick(state, ids, now + 3600000)[0];
+  assert.match(first.text, /hello/);
+  assert.match(first.gif, /^https:\/\/tenor.com\//);
+  assert.notEqual(first.gif, tick(state, ids, now + 3600000 + 86400000)[0].gif);
+});
+test("morning delivery retries with GIF bytes or falls back to text on HTML", async (t) => {
+  const env = {
+    USER_IDS: ids.join(","),
+    DB: database(),
+    DATA_KEY: key,
+    TELEGRAM_BOT_TOKEN: "mock",
+  };
+  await change(env.DB, key, (s) => {
+    s["12"] = { ...user(), zone: "UTC", morning: "08:00" };
+  });
+  let at = now;
+  t.mock.method(Date, "now", () => at);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url.startsWith("https://tenor.com/"))
+      return new Response(at === now ? "GIF89a" : "<html>");
+    if (opts.body instanceof FormData) {
+      calls.push("upload");
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith("sendAnimation")) {
+      calls.push("link");
+      return new Response(null, { status: 400 });
+    }
+    calls.push("text");
+    return Response.json({ result: { message_id: 1 } });
+  });
+  await worker.scheduled({}, env);
+  at += 86400000;
+  await worker.scheduled({}, env);
+  assert.deepEqual(calls, ["link", "upload", "link", "text"]);
+});
