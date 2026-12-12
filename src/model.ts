@@ -11,6 +11,7 @@ export type Med = {
   activeFrom?: number;
 };
 type Event = {
+  number?: number;
   id: string;
   med: string;
   when: string;
@@ -85,29 +86,32 @@ export const date = (s: string) =>
   /^20\d\d-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) &&
   plus(s, 0) === s;
-export function reminder(
-  to: string,
-  u: User,
-  e: Event,
-  tracking: boolean,
-  follow = false,
-) {
-  const buttons = tracking
-    ? [["✅ Принято|ok:" + e.id, "Пропустить|skip:" + e.id]]
-    : [];
-  if (follow)
-    buttons.push(
-      ...[1, 2, 5].map((h) => [
-        "Напомнить через " + h + " ч|later:" + e.id + ":" + h,
-      ]),
-      ["Своё время|custom:" + e.id],
-    );
-  const label = u.quiet ? "Личное напоминание" : e.name;
-  return msg(
-    to,
-    (follow ? "Нет отметки · " : "🔔 ") + label + " · " + e.when,
-    ...buttons,
-  );
+// Keep each medication tied to its own occurrence, even in a shared caption.
+function reminder(to: string, u: User, events: Event[], follow = false) {
+  const buttons: string[][] = [];
+  const lines = [
+    (follow ? "⏳ Нет отметки" : "🔔 Напоминание") + " · " + events[0].when,
+  ];
+  for (const e of events) {
+    const prefix = e.number ? e.number + ". " : "";
+    lines.push(prefix + (u.quiet ? "Личное напоминание" : "💊 " + e.name));
+    const row: string[] = [];
+    if (u.quiet) row.push(prefix + "👁 Название|reveal:" + e.id);
+    if (e.status === "Без отметки")
+      row.push(
+        prefix + "✅ Принято|ok:" + e.id,
+        prefix + "Пропустить|skip:" + e.id,
+      );
+    if (row.length) buttons.push(row);
+    if (follow)
+      buttons.push(
+        ...[1, 2, 5].map((h) => [
+          "Напомнить через " + h + " ч|later:" + e.id + ":" + h,
+        ]),
+        ["Своё время|custom:" + e.id],
+      );
+  }
+  return msg(to, lines.join("\n"), ...buttons);
 }
 export function tick(state: State, allowed: string[], now: number) {
   const out: Out[] = [];
@@ -122,6 +126,7 @@ export function tick(state: State, allowed: string[], now: number) {
       .map((t) => ({ t, parts: local(t, u.zone) }))
       .filter((x) => x.parts[0] === day);
     const dow = String(new Date(day).getUTCDay() || 7);
+    const groups = new Map<string, Event[]>();
     for (const m of u.meds) {
       if (m.paused || day < m.start || (m.end && day > m.end)) continue;
       for (const {
@@ -146,15 +151,24 @@ export function tick(state: State, allowed: string[], now: number) {
             next: m.mode === 2 ? now + 600000 : 0,
           };
           u.events.push(e);
-          const note = reminder(to, u, e, m.mode !== 0);
-          note.gif = gifs[Math.floor(Math.random() * gifs.length)];
-          out.push(note);
+          const group = groups.get(when) ?? [];
+          group.push(e);
+          groups.set(when, group);
         }
       }
       for (const e of u.events) {
         if (e.med !== m.id || !e.next || now < e.next) continue;
-        if (now - e.next < 300000) out.push(reminder(to, u, e, true, true));
+        if (now - e.next < 300000) out.push(reminder(to, u, [e], true));
         e.next = 0;
+      }
+    }
+    for (const group of groups.values()) {
+      if (group.length > 1) group.forEach((event, i) => (event.number = i + 1));
+      // Bound the GIF caption length even with long names.
+      for (let i = 0; i < group.length; i += 8) {
+        const note = reminder(to, u, group.slice(i, i + 8));
+        note.gif = gifs[Math.floor(Math.random() * gifs.length)];
+        out.push(note);
       }
     }
     if (recent.some((x) => x.parts[1] === u.morning) && u.last !== day) {

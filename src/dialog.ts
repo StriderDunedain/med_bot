@@ -1,5 +1,18 @@
 import { user, msg, date, local, plus, type State, type Out } from "./model.ts";
 import { clock, course, summary } from "./course.ts";
+export const commands = [
+  ["menu", "Главное меню"],
+  ["today", "Расписание на сегодня"],
+  ["add", "Добавить курс"],
+  ["meds", "Мои курсы"],
+  ["history", "История приёмов"],
+  ["names", "Показывать названия в напоминаниях"],
+  ["hide", "Скрыть названия в напоминаниях"],
+  ["morning", "Настроить пожелания"],
+  ["settings", "Настройки"],
+  ["cancel", "Отменить ввод"],
+  ["help", "Все команды"],
+].map(([command, description]) => ({ command, description }));
 export function handle(
   s: State,
   ids: string[],
@@ -35,6 +48,43 @@ export function handle(
       ...(friend?.letters && friend.morning ? [["💌 Письма|letters"]] : []),
     );
   };
+  if (
+    !action &&
+    text.startsWith("/") &&
+    !["/start", "/delete"].includes(text)
+  ) {
+    const command = text.slice(1);
+    if (!commands.some((c) => c.command === command))
+      return say("Не знаю такую команду. Список команд — /help.");
+    u.step = "";
+    u.draft = {};
+    action = command === "meds" ? "list" : command;
+    if (command === "help")
+      return say(
+        commands.map((c) => "/" + c.command + " — " + c.description).join("\n"),
+        ["🏠 Меню|menu"],
+      );
+    if (command === "today") {
+      const dow = String(new Date(today).getUTCDay() || 7);
+      const rows = u.meds
+        .filter(
+          (m) =>
+            !m.paused &&
+            m.start <= today &&
+            (!m.end || today <= m.end) &&
+            m.days.includes(dow),
+        )
+        .flatMap((m) => m.times.map((t) => t + " · " + m.name))
+        .sort();
+      return say(
+        "📅 Сегодня · " +
+          today +
+          "\n\n" +
+          (rows.join("\n") || "На сегодня ничего не запланировано."),
+        ["🏠 Меню|menu"],
+      );
+    }
+  }
   const [a, id, arg] = action.split(":");
   const bad = () => say("Проверь ввод и попробуй ещё раз.", ["🏠 Меню|menu"]);
   const expired = () => say("Эта кнопка уже не действует. Открой /menu.");
@@ -57,17 +107,25 @@ export function handle(
         u.zone +
         "\nУтро: " +
         (u.morning || "выкл") +
-        "\nУдаление данных: /delete",
+        "\nУдаление данных: /delete\n\n" +
+        (u.quiet
+          ? "🔒 В напоминаниях названия скрыты. Нажми 👁, чтобы увидеть название."
+          : "👁 В напоминаниях видны названия. Они могут появиться на экране блокировки.") +
+        "\nРасписание и история всегда показывают названия.",
       ["Часовой пояс|zone", "Время утра|morning"],
-      ["Скрывать названия: " + (u.quiet ? "да" : "нет") + "|quiet"],
+      [u.quiet ? "👁 Показывать названия|names" : "🔒 Скрыть названия|hide"],
       ...(to === ids[1]
         ? [["Письма от друга: " + (u.letters ? "да" : "нет") + "|consent"]]
         : []),
       ["Назад|menu"],
     );
-  if (a === "quiet") {
-    u.quiet = !u.quiet;
-    return menu("Скрывать названия: " + (u.quiet ? "да" : "нет"));
+  if (["quiet", "hide", "names"].includes(a)) {
+    u.quiet = a === "quiet" ? !u.quiet : a === "hide";
+    return menu(
+      u.quiet
+        ? "🔒 В новых напоминаниях названия скрыты. Нажми 👁 для просмотра. Старые сообщения не изменятся."
+        : "👁 В новых напоминаниях будут названия. Они могут появиться на экране блокировки. Скрыть — /hide.",
+    );
   }
   if (a === "consent" && to === ids[1]) {
     u.letters = !u.letters;
@@ -172,7 +230,11 @@ export function handle(
       e.next = 0;
       e.status = a === "ok" ? "Принято" : "Пропуск";
       return say(
-        (a === "ok" ? "✅ Приём отмечен" : "Пропуск отмечен") + " · " + e.when,
+        (a === "ok" ? "✅ Приём отмечен" : "Пропуск отмечен") +
+          " · " +
+          e.when +
+          (e.number ? " · №" + e.number : "") +
+          (u.quiet ? "" : " · " + e.name),
       );
     }
     if (

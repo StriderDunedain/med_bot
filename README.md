@@ -38,9 +38,9 @@ Russian-language Telegram bot for two people. TypeScript, Cloudflare Workers, D1
 ## Behaviour
 
 - /start and /cancel return to the menu. /delete requires confirmation. Telegram chat history and provider backups are separate.
-- Up to 20 courses per person and 8 times per course. Enter 135 for Mon/Wed/Fri. Duration includes the start date and counts calendar days. Edits replace the schedule and preserve previous history. Pause cancels pending follow-ups.
+- Up to 20 courses per person and 8 times per course. Enter 135 for Mon/Wed/Fri. Duration includes the start date and counts calendar days. Edits preserve course identity and history. Pause cancels pending follow-ups.
 - Simple sends one message. Tracking adds taken/skip buttons. Persistent also nudges once after ten minutes and supports 1, 2, 5 hours or custom minutes. Snoozing only affects that occurrence. History shows the latest 30 tracked entries within 30 days. No response means unconfirmed.
-- Names hidden on reminders by default. Menu and history can still reveal details. Telegram bot chats are not end-to-end encrypted.
+- Names hidden on reminders by default. Use `/names` to show them or `/hide` to switch back. The eye button reveals a name in a popup. Menus, history and `/today` show names. Each user can send `/start` or `/help` to register chat commands. Same-minute reminders share a GIF in groups of up to eight, with individual tracking and follow-ups. Telegram bot chats are not end-to-end encrypted.
 - Morning messages start disabled. Set a local time in settings. The second user must enable letters separately. One due letter replaces a greeting per morning. Extra letters roll forward. Turning off consent clears the queue. Edit src/messages.ts for greetings and GIF IDs.
 - Missing spring DST times are skipped. Repeated local minutes run once. Cron looks back four minutes within the current date. Events are claimed before Telegram sends to reduce duplicates. A crash or Telegram error can lose a notification or letter. Check logs for delivery failures. No automated dosing advice.
 

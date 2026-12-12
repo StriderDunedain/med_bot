@@ -1,6 +1,6 @@
 import { change } from "./vault.ts";
 import { tick, type State, type Out } from "./model.ts";
-import { handle } from "./dialog.ts";
+import { commands, handle } from "./dialog.ts";
 interface Env {
   DB: D1Database;
   DATA_KEY: string;
@@ -126,6 +126,20 @@ export default {
       const now = Date.now();
       const text = cb ? "" : (message.text?.trim() ?? "");
       const action = cb?.data ?? "";
+      if (cb && action.startsWith("reveal:")) {
+        const label = await change(
+          env.DB,
+          env.DATA_KEY,
+          (s: State) =>
+            s[to]?.events.find((e) => e.id === action.slice(7))?.name,
+        );
+        await api(env, "answerCallbackQuery", {
+          callback_query_id: cb.id,
+          show_alert: true,
+          text: label ?? "Напоминание больше недоступно.",
+        });
+        return new Response("ok");
+      }
       const { notes, panel, separate, stale, previous, cleanInput } =
         await change(env.DB, env.DATA_KEY, (s: State) => {
           const current = s[to];
@@ -173,6 +187,14 @@ export default {
             ? "Старое меню. Отправь /start, чтобы открыть новое."
             : undefined,
         });
+      if (notes.length && ["/start", "/help"].includes(text)) {
+        const result = await api(env, "setMyCommands", {
+          scope: { type: "chat", chat_id: to },
+          commands,
+        });
+        if (result.status !== 200)
+          console.warn("Command registration failed", result.status);
+      }
       for (const note of notes) {
         const next = await send(env, note, panel);
         // Preserve the reply if the next prompt could not be delivered.

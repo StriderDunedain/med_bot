@@ -91,6 +91,7 @@ test("followup, snooze, cross-user denial and confirmation", () => {
 test("simple and tracking have no automatic follow-up", () => {
   for (const mode of ["0", "1"]) {
     const { s } = setup(mode);
+    s["12"].quiet = false;
     assert.equal(tick(s, ids, now)[0].buttons.length, +mode);
     assert.deepEqual(tick(s, ids, now + 600000), []);
   }
@@ -161,6 +162,7 @@ test("Telegram receives action codes on tracked GIFs, text fallback and snooze b
     TELEGRAM_BOT_TOKEN: "mock",
   };
   const { s } = setup();
+  s["12"].quiet = false;
   await change(env.DB, key, (data) => Object.assign(data, s));
   let clock = now;
   t.mock.method(Date, "now", () => clock);
@@ -244,6 +246,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
     panel = 40;
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     const method = url.split("/").pop();
+    if (method === "setMyCommands") return Response.json({ ok: true });
     if (method === "answerCallbackQuery") return Response.json({});
     calls.push([method, JSON.parse(opts.body).message_id]);
     if (method === "sendMessage")
@@ -311,4 +314,84 @@ test("timezone stays in settings and out of course navigation", () => {
     assert.doesNotMatch(call("", action)[0].text, /Asia\/Tokyo/);
   }
   assert.match(call("", "settings")[0].text, /Asia\/Tokyo/);
+});
+test("simultaneous reminders share one GIF but track each course independently", () => {
+  const { s, u, call } = setup();
+  u.meds.push(
+    { ...u.meds[0], name: "Second", id: "second" },
+    { ...u.meds[0], name: "Third", id: "third", mode: 0 },
+  );
+  call("/names");
+  const notes = tick(s, ids, now);
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0].gif);
+  assert.match(notes[0].text, /Secret.*Second.*Third/s);
+  assert.equal(notes[0].buttons.length, 2);
+  call("", notes[0].buttons[0][0].split("|")[1]);
+  assert.deepEqual(
+    u.events.map((e) => e.status),
+    ["Принято", "Без отметки", "Без отслеживания"],
+  );
+  call("/hide");
+  const [follow] = tick(s, ids, now + 600000);
+  assert.ok(!JSON.stringify(follow).includes("Second"));
+  assert.ok(
+    follow.buttons.flat().includes("2. 👁 Название|reveal:" + u.events[1].id),
+  );
+  assert.equal(tick(s, ids, now + 600000).length, 0);
+});
+test("slash commands respect ownership and do not become form input", () => {
+  const { call, u } = setup();
+  assert.match(call("/today")[0].text, /09:00 · Secret/);
+  assert.doesNotMatch(call("/today", "", "34")[0].text, /Secret/);
+  call("/add");
+  call("/unknown");
+  assert.equal(u.step, "name");
+  call("/cancel");
+  assert.equal(u.step, "");
+  assert.ok(
+    call("/meds")[0]
+      .buttons.flat()
+      .some((b) => b.includes("Secret")),
+  );
+});
+test("hidden names only appear in the owner's callback popup", async (t) => {
+  const env = {
+    USER_IDS: ids.join(","),
+    DB: database(),
+    DATA_KEY: key,
+    TELEGRAM_BOT_TOKEN: "mock",
+    WEBHOOK_SECRET: "test",
+  };
+  const { s, u } = setup();
+  const [note] = tick(s, ids, now);
+  assert.ok(!JSON.stringify(note).includes("Secret"));
+  const data = note.buttons[0][0].split("|")[1];
+  await change(env.DB, key, (state) => Object.assign(state, s));
+  const answers = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    answers.push(JSON.parse(opts.body));
+    return Response.json({ ok: true });
+  });
+  for (const id of [12, 34]) {
+    await worker.fetch(
+      new Request("https://test/telegram", {
+        method: "POST",
+        headers: { "X-Telegram-Bot-Api-Secret-Token": "test" },
+        body: JSON.stringify({
+          update_id: id,
+          callback_query: {
+            id: "q",
+            data,
+            from: { id },
+            message: { chat: { id, type: "private" }, message_id: 4 },
+          },
+        }),
+      }),
+      env,
+    );
+  }
+  assert.equal(answers[0].show_alert, true);
+  assert.equal(answers[0].text, "Secret");
+  assert.doesNotMatch(answers[1].text, /Secret/);
 });
