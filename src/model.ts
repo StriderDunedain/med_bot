@@ -90,14 +90,14 @@ export function reminder(
   follow = false,
 ) {
   const buttons = tracking
-    ? [["✅ Принято:" + e.id, "Пропустить:" + e.id]]
+    ? [["✅ Принято|ok:" + e.id, "Пропустить|skip:" + e.id]]
     : [];
   if (follow)
     buttons.push(
       ...[1, 2, 5].map((h) => [
-        "Напомнить через " + h + " ч:" + e.id + ":" + h,
+        "Напомнить через " + h + " ч|later:" + e.id + ":" + h,
       ]),
-      ["Своё время:" + e.id],
+      ["Своё время|custom:" + e.id],
     );
   const label = u.quiet ? "Личное напоминание" : e.name;
   return msg(

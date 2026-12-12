@@ -152,3 +152,40 @@ test("late cron catches up within four minutes only", () => {
   assert.equal(tick(s, ids, now + 240000).length, 0);
   assert.equal(tick(setup().s, ids, now + 300000).length, 0);
 });
+test("Telegram receives action codes on tracked GIFs, text fallback and snooze buttons", async (t) => {
+  const env = {
+    USER_IDS: ids.join(","),
+    DB: database(),
+    DATA_KEY: key,
+    TELEGRAM_BOT_TOKEN: "mock",
+  };
+  const { s } = setup();
+  await change(env.DB, key, (data) => Object.assign(data, s));
+  let clock = now;
+  t.mock.method(Date, "now", () => clock);
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    requests.push(
+      JSON.parse(opts.body)
+        .reply_markup.inline_keyboard.flat()
+        .map((b) => b.callback_data),
+    );
+    return new Response(null, {
+      status: url.endsWith("sendAnimation") ? 400 : 200,
+    });
+  });
+  await worker.scheduled({}, env);
+  const id = await change(env.DB, key, (data) => data["12"].events[0].id);
+  clock += 600000;
+  await worker.scheduled({}, env);
+  const actions = ["ok:" + id, "skip:" + id];
+  assert.deepEqual(requests, [
+    actions,
+    actions,
+    [
+      ...actions,
+      ...[1, 2, 5].map((h) => "later:" + id + ":" + h),
+      "custom:" + id,
+    ],
+  ]);
+});
