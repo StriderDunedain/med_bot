@@ -1,5 +1,5 @@
 import { change } from "./vault.ts";
-import { tick, type State, type Out } from "./model.ts";
+import { acknowledge, tick, type State, type Out } from "./model.ts";
 import { commands, handle } from "./dialog.ts";
 interface Env {
   DB: D1Database;
@@ -118,7 +118,7 @@ async function send(env: Env, o: Out, panel?: number) {
     if (animation.status !== 400) {
       if (animation.status !== 200)
         console.error("Animation failed", animation.status);
-      return;
+      return animation.status === 200 ? -1 : undefined;
     }
   }
   const sent = await api(env, "sendMessage", content);
@@ -183,6 +183,7 @@ export default {
           const current = s[to];
           // Reminder actions belong to their own message, never the navigation panel.
           const separate =
+            text === "/testmorning" ||
             /^(ok|skip|later|custom):/.test(action) ||
             (!cb &&
               !text.startsWith("/") &&
@@ -260,6 +261,22 @@ export default {
     const notes = await change(env.DB, env.DATA_KEY, (s: State) =>
       tick(s, ids, now),
     );
-    await Promise.all(notes.map((o) => send(env, o)));
+    await Promise.all(
+      notes.map(async (note) => {
+        if (note.lease)
+          console.info(
+            "Morning delivery started",
+            note.gif ? "animation" : "text",
+          );
+        const delivered = await send(env, note);
+        if (!note.lease) return;
+        if (!delivered) {
+          console.warn("Morning delivery unconfirmed");
+          return;
+        }
+        await change(env.DB, env.DATA_KEY, (s: State) => acknowledge(s, note));
+        console.info("Morning delivery accepted");
+      }),
+    );
   },
 };

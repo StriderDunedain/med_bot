@@ -1,4 +1,13 @@
-import { user, msg, date, local, plus, type State, type Out } from "./model.ts";
+import {
+  morningGifs,
+  user,
+  msg,
+  date,
+  local,
+  plus,
+  type State,
+  type Out,
+} from "./model.ts";
 import { clock, course, summary } from "./course.ts";
 export const commands = [
   ["menu", "Главное меню"],
@@ -8,6 +17,7 @@ export const commands = [
   ["history", "История приёмов"],
   ["names", "Показывать названия в напоминаниях"],
   ["hide", "Скрыть названия в напоминаниях"],
+  ["testmorning", "Проверить утреннее сообщение"],
   ["morning", "Настроить пожелания"],
   ["settings", "Настройки"],
   ["cancel", "Отменить ввод"],
@@ -27,7 +37,7 @@ export function handle(
   if (u.seen.includes(update)) return [];
   u.seen.push(update);
   u.seen = u.seen.slice(-100);
-  const [today] = local(now, u.zone);
+  const [today, current] = local(now, u.zone);
   const say = (t: string, ...rows: string[][]) => [msg(to, t, ...rows)];
   const ask = (step: string, t: string, ...rows: string[][]) => {
     u.step = step;
@@ -54,6 +64,16 @@ export function handle(
     !["/start", "/delete"].includes(text)
   ) {
     const command = text.slice(1);
+    if (command === "testmorning")
+      return [
+        {
+          ...msg(
+            to,
+            "🌤 Доброе утро! Это проверка. Расписание и письма остались без изменений.",
+          ),
+          gif: morningGifs[Math.floor(Math.random() * morningGifs.length)],
+        },
+      ];
     if (!commands.some((c) => c.command === command))
       return say("Не знаю такую команду. Список команд — /help.");
     u.step = "";
@@ -93,7 +113,10 @@ export function handle(
   if (text === "/delete")
     return ask("erase", "Удалить все твои данные? Введи УДАЛИТЬ.");
   if (!action && u.step === "erase" && text === "УДАЛИТЬ") {
-    if (friend) friend.queue = [];
+    if (friend) {
+      friend.queue = [];
+      if (friend.pending?.letter) delete friend.pending;
+    }
     delete s[to];
     return say("Данные удалены.");
   }
@@ -129,7 +152,10 @@ export function handle(
   }
   if (a === "consent" && to === ids[1]) {
     u.letters = !u.letters;
-    if (!u.letters) u.queue = [];
+    if (!u.letters) {
+      u.queue = [];
+      if (u.pending?.letter) delete u.pending;
+    }
     return menu(
       u.letters
         ? "Письма разрешены. Настрой время утра."
@@ -140,7 +166,16 @@ export function handle(
   if (a === "morning")
     return ask(
       "morning",
-      "🌤 Доброе утро\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.",
+      "🌤 Доброе утро\nСейчас " +
+        current +
+        "\nРасписание: " +
+        (u.morning || "выкл.") +
+        "\nПоследняя отправка: " +
+        (u.last || "нет данных") +
+        (u.pending
+          ? "\nПопыток без подтверждения: " + u.pending.attempts
+          : "") +
+        "\nПроверить сейчас: /testmorning\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.",
     );
   if (a === "letters" && friend?.letters && friend.morning)
     return say(
@@ -289,10 +324,19 @@ export function handle(
           "morning",
           "🌤 Не удалось разобрать время. Попробуй 8:30 или 0 для отключения.",
         );
+      if (u.morning !== t) {
+        if (t && t > current && u.last === today) u.last = "";
+        delete u.pending;
+        u.morningChanged = now;
+      }
       u.morning = t;
       return menu(
         t
-          ? "🌤 Утренние сообщения каждый день в " + t
+          ? "🌤 Утренние сообщения каждый день в " +
+              t +
+              (t < current || u.last === today
+                ? " · со следующего дня"
+                : " · начиная сегодня")
           : "Утренние сообщения отключены",
       );
     }

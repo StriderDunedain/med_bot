@@ -439,3 +439,53 @@ test("morning delivery retries with GIF bytes or falls back to text on HTML", as
   await worker.scheduled({}, env);
   assert.deepEqual(calls, ["link", "upload", "link", "text"]);
 });
+test("late cron retries a failed letter without consuming it until accepted", async (t) => {
+  const env = {
+    USER_IDS: ids.join(","),
+    DB: database(),
+    DATA_KEY: key,
+    TELEGRAM_BOT_TOKEN: "mock",
+  };
+  await change(env.DB, key, (s) => {
+    s["34"] = {
+      ...user(),
+      zone: "UTC",
+      morning: "07:48",
+      letters: true,
+      queue: [{ text: "Hi", date: "2026-12-14" }],
+    };
+  });
+  let at = now;
+  t.mock.method(Date, "now", () => at);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push(JSON.parse(opts.body));
+    if (calls.length === 1) return new Response(null, { status: 503 });
+    return Response.json({ result: { message_id: 4 } });
+  });
+  await worker.scheduled({}, env);
+  const read = () => change(env.DB, key, (s) => s["34"]);
+  assert.equal((await read()).queue.length, 1);
+  assert.equal((await read()).last, "");
+  await worker.scheduled({}, env);
+  at += 120000;
+  await worker.scheduled({}, env);
+  at += 120000;
+  await worker.scheduled({}, env);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].caption, calls[1].text);
+  assert.equal((await read()).last, "2026-12-14");
+  assert.equal((await read()).queue.length, 0);
+});
+test("preview does not consume letters, later rescheduling works on the same day", () => {
+  const { u, call, s } = setup();
+  u.last = "2026-12-14";
+  u.morning = "08:30";
+  u.letters = true;
+  u.queue = [{ date: u.last, text: "Hi" }];
+  assert.ok(call("/testmorning")[0].gif);
+  assert.equal(u.queue.length, 1);
+  call("/morning");
+  call("9:05");
+  assert.match(tick(s, ids, now + 300000)[0].text, /Hi/);
+});
