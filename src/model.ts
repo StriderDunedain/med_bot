@@ -1,0 +1,175 @@
+import { greetings, gifs } from "./messages.ts";
+export type Med = {
+  id: string;
+  name: string;
+  times: string[];
+  days: string;
+  start: string;
+  end: string;
+  mode: number;
+  paused: boolean;
+  activeFrom?: number;
+};
+type Event = {
+  id: string;
+  med: string;
+  when: string;
+  name: string;
+  status: string;
+  next: number;
+  created: number;
+};
+type User = {
+  zone: string;
+  quiet: boolean;
+  morning: string;
+  letters: boolean;
+  queue: { text: string; date: string }[];
+  last: string;
+  bag: number[];
+  meds: Med[];
+  events: Event[];
+  step: string;
+  draft: Partial<Med>;
+  seen: number[];
+};
+export type State = Record<string, User>;
+export type Out = {
+  to: string;
+  text: string;
+  buttons: string[][];
+  gif?: string;
+};
+export const msg = (to: string, text: string, ...buttons: string[][]): Out => ({
+  to,
+  text,
+  buttons,
+});
+export function user(): User {
+  return {
+    zone: "Europe/Vienna",
+    quiet: true,
+    morning: "",
+    letters: false,
+    queue: [],
+    last: "",
+    bag: [],
+    meds: [],
+    events: [],
+    step: "",
+    draft: {},
+    seen: [],
+  };
+}
+export function local(now: number, zone: string) {
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  return [p.year + "-" + p.month + "-" + p.day, p.hour + ":" + p.minute];
+}
+export const plus = (date: string, n: number) =>
+  new Date(Date.parse(date) + 86400000 * n).toISOString().slice(0, 10);
+export const uid = () => crypto.randomUUID().slice(0, 18);
+export const time = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+export const date = (s: string) =>
+  /^20\d\d-\d\d-\d\d$/.test(s) &&
+  Number.isFinite(Date.parse(s)) &&
+  plus(s, 0) === s;
+export function reminder(
+  to: string,
+  u: User,
+  e: Event,
+  tracking: boolean,
+  follow = false,
+) {
+  const buttons = tracking
+    ? [["✅ Принято|ok:" + e.id, "Пропустить|skip:" + e.id]]
+    : [];
+  if (follow)
+    buttons.push(
+      ...[1, 2, 5].map((h) => [
+        "Напомнить через " + h + " ч|later:" + e.id + ":" + h,
+      ]),
+      ["Своё время|custom:" + e.id],
+    );
+  const label = u.quiet ? "Личное напоминание" : e.name;
+  return msg(
+    to,
+    (follow ? "Нет отметки · " : "🔔 ") + label + " · " + e.when,
+    ...buttons,
+  );
+}
+export function tick(state: State, allowed: string[], now: number) {
+  const out: Out[] = [];
+  for (const to of allowed) {
+    const u = state[to];
+    if (!u) continue;
+    const [day] = local(now, u.zone);
+    u.events = u.events.filter((e) => now - e.created < 30 * 86400000);
+    // Only replay recent wall-clock minutes on the same local date.
+    const recent = [0, 1, 2, 3, 4]
+      .map((n) => now - n * 60000)
+      .map((t) => ({ t, parts: local(t, u.zone) }))
+      .filter((x) => x.parts[0] === day);
+    const dow = String(new Date(day).getUTCDay() || 7);
+    for (const m of u.meds) {
+      if (m.paused || day < m.start || (m.end && day > m.end)) continue;
+      for (const {
+        t,
+        parts: [, slot],
+      } of recent) {
+        if (
+          t < (m.activeFrom ?? 0) - 60000 ||
+          !m.days.includes(dow) ||
+          !m.times.includes(slot)
+        )
+          continue;
+        const when = day + " " + slot;
+        if (!u.events.some((e) => e.med === m.id && e.when === when)) {
+          const e = {
+            id: uid(),
+            med: m.id,
+            name: m.name,
+            when,
+            status: m.mode ? "Без отметки" : "Без отслеживания",
+            created: now,
+            next: m.mode === 2 ? now + 600000 : 0,
+          };
+          u.events.push(e);
+          const note = reminder(to, u, e, m.mode !== 0);
+          note.gif = gifs[Math.floor(Math.random() * gifs.length)];
+          out.push(note);
+        }
+      }
+      for (const e of u.events) {
+        if (e.med !== m.id || !e.next || now < e.next) continue;
+        if (now - e.next < 300000) out.push(reminder(to, u, e, true, true));
+        e.next = 0;
+      }
+    }
+    if (recent.some((x) => x.parts[1] === u.morning) && u.last !== day) {
+      u.last = day;
+      const i = u.letters ? u.queue.findIndex((l) => l.date <= day) : -1;
+      if (i >= 0)
+        out.push(
+          msg(to, "💌 Письмо от друга\n" + u.queue.splice(i, 1)[0].text),
+        );
+      else {
+        if (!u.bag.length) u.bag = greetings.map((_, i) => i);
+        const index = u.bag.splice(
+          Math.floor(Math.random() * u.bag.length),
+          1,
+        )[0];
+        out.push(msg(to, greetings[index] ?? greetings[0]));
+      }
+    }
+  }
+  return out;
+}

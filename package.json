@@ -1,0 +1,15 @@
+{
+  "name": "med-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.ts",
+    "check": "tsc --noEmit",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "typescript": "5.9",
+    "wrangler": "^4.173.1"
+  }
+}
