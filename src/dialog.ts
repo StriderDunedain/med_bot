@@ -29,9 +29,7 @@ export function handle(
         "\n\n💊 Курсов: " +
         u.meds.length +
         "   ·   🌤 Утро: " +
-        (u.morning || "выкл.") +
-        "\n🌍 " +
-        u.zone,
+        (u.morning || "выкл."),
       ["➕ Добавить|add", "💊 Лекарства|list"],
       ["🗓 История|history", "⚙️ Настройки|settings"],
       ...(friend?.letters && friend.morning ? [["💌 Письма|letters"]] : []),
@@ -84,8 +82,7 @@ export function handle(
   if (a === "morning")
     return ask(
       "morning",
-      "🌤 Доброе утро\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.\n🌍 " +
-        u.zone,
+      "🌤 Доброе утро\n\nВо сколько присылать пожелание? Например, 8:30. Для отключения отправь 0.",
     );
   if (a === "letters" && friend?.letters && friend.morning)
     return say(
@@ -120,8 +117,7 @@ export function handle(
   if (a === "list")
     return say(
       u.meds.length
-        ? "💊 Мои курсы · " +
-            u.zone +
+        ? "💊 Мои курсы" +
             "\nВыбери курс, чтобы изменить расписание или сделать паузу."
         : "🌱 Здесь появятся твои курсы. Добавим первый?",
       ...u.meds.map((m) => [
@@ -234,7 +230,7 @@ export function handle(
       u.morning = t;
       return menu(
         t
-          ? "🌤 Утренние сообщения каждый день в " + t + " · " + u.zone
+          ? "🌤 Утренние сообщения каждый день в " + t
           : "Утренние сообщения отключены",
       );
     }

@@ -68,8 +68,6 @@ export function course(
     return say(
       "📝 Проверь расписание\n\n" +
         summary(d as Med) +
-        "\n🌍 " +
-        u.zone +
         "\n\nНажми на поле, чтобы изменить его. Остальное останется как есть.",
       ["Название|field:name", "Время|field:times"],
       ["Дни недели|field:days", "Дата начала|field:start"],
@@ -89,8 +87,7 @@ export function course(
         break;
       case "times":
         hint =
-          "🕒 Во сколько напоминать?\nНапример, 8:30, 14, 21:00. До 8 раз в день.\n🌍 " +
-          u.zone;
+          "🕒 Во сколько напоминать?\nНапример, 8:30, 14, 21:00. До 8 раз в день.";
         break;
       case "days": {
         const selected = u.selectedDays ?? "";
@@ -205,9 +202,7 @@ export function course(
       "✅ " +
         (existing ? "Изменения сохранены" : "Курс добавлен") +
         "\n\n" +
-        summary(med) +
-        "\n🌍 " +
-        u.zone,
+        summary(med),
       ["💊 Мои курсы|list", "🏠 Меню|menu"],
     );
   }

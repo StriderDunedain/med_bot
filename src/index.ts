@@ -126,10 +126,8 @@ export default {
       const now = Date.now();
       const text = cb ? "" : (message.text?.trim() ?? "");
       const action = cb?.data ?? "";
-      const { notes, panel, separate, stale, previous } = await change(
-        env.DB,
-        env.DATA_KEY,
-        (s: State) => {
+      const { notes, panel, separate, stale, previous, cleanInput } =
+        await change(env.DB, env.DATA_KEY, (s: State) => {
           const current = s[to];
           // Reminder actions belong to their own message, never the navigation panel.
           const separate =
@@ -150,16 +148,24 @@ export default {
               : cb
                 ? message.message_id
                 : current?.panel;
+          // Capture the input step before handle advances or clears it.
+          const cleanInput =
+            !cb &&
+            !!text &&
+            !text.startsWith("/") &&
+            !!current?.step &&
+            current.step !== "review" &&
+            current.step !== "erase";
           const notes = handle(s, ids, to, update.update_id, text, action, now);
           return {
             notes,
             panel,
             separate,
             stale: false,
+            cleanInput,
             previous: current?.panel,
           };
-        },
-      );
+        });
       if (cb)
         await api(env, "answerCallbackQuery", {
           callback_query_id: cb.id,
@@ -169,6 +175,15 @@ export default {
         });
       for (const note of notes) {
         const next = await send(env, note, panel);
+        // Preserve the reply if the next prompt could not be delivered.
+        if (next && cleanInput) {
+          const result = await api(env, "deleteMessage", {
+            chat_id: to,
+            message_id: message.message_id,
+          });
+          if (result.status !== 200)
+            console.warn("Input cleanup failed", result.status);
+        }
         if (!separate && next && next !== previous)
           await change(env.DB, env.DATA_KEY, (s: State) => {
             const user = s[to];

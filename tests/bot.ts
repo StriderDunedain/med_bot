@@ -248,6 +248,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
     calls.push([method, JSON.parse(opts.body).message_id]);
     if (method === "sendMessage")
       return Response.json({ result: { message_id: ++panel } });
+    if (method === "deleteMessage") return Response.json({ ok: true });
     if (missing)
       return Response.json(
         { description: "message to edit not found" },
@@ -260,7 +261,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
       from: { id: 12 },
       chat: { id: 12, type: "private" },
       text,
-      message_id: panel,
+      message_id: data ? panel : 100 + seq,
     };
     const update = data
       ? { callback_query: { id: "q", from: message.from, message, data } }
@@ -277,6 +278,7 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
   await submit("/start");
   await submit("", "add");
   await submit("Demo");
+  await submit("25:10");
   missing = true;
   await submit("9:30");
   missing = false;
@@ -285,8 +287,28 @@ test("Telegram edits the same panel for buttons and typed replies and recovers a
     ["sendMessage", undefined],
     ["editMessageText", 41],
     ["editMessageText", 41],
+    ["deleteMessage", 102],
+    ["editMessageText", 41],
+    ["deleteMessage", 103],
     ["editMessageText", 41],
     ["sendMessage", undefined],
+    ["deleteMessage", 104],
     ["editMessageText", 42],
   ]);
+});
+test("timezone stays in settings and out of course navigation", () => {
+  const { call, u } = setup();
+  u.zone = "Asia/Tokyo";
+  for (const action of [
+    "menu",
+    "list",
+    "edit:" + u.meds[0].id,
+    "field:times",
+    "keep",
+    "save",
+    "morning",
+  ]) {
+    assert.doesNotMatch(call("", action)[0].text, /Asia\/Tokyo/);
+  }
+  assert.match(call("", "settings")[0].text, /Asia\/Tokyo/);
 });
