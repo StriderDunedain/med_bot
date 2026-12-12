@@ -6,4 +6,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "med-bot"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "df744a16-7d13-4ef4-8782-858f8b49a7e9"

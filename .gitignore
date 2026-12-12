@@ -5,3 +5,4 @@ node_modules/
 meds.json
 *.sqlite*
 *.log
+.cloudflare_email
