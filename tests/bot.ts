@@ -404,7 +404,7 @@ test("morning rotation includes letters without repeating GIFs", () => {
   const state = { "34": f };
   const first = tick(state, ids, now + 3600000)[0];
   assert.match(first.text, /hello/);
-  assert.match(first.gif, /^https:\/\/tenor.com\//);
+  assert.match(first.gif, /^https:\/\/(?:media\d*\.)?tenor\.com\//);
   assert.notEqual(first.gif, tick(state, ids, now + 3600000 + 86400000)[0].gif);
 });
 test("morning delivery retries with GIF bytes or falls back to text on HTML", async (t) => {
@@ -421,7 +421,7 @@ test("morning delivery retries with GIF bytes or falls back to text on HTML", as
   t.mock.method(Date, "now", () => at);
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
-    if (url.startsWith("https://tenor.com/"))
+    if (new URL(url).hostname.endsWith("tenor.com"))
       return new Response(at === now ? "GIF89a" : "<html>");
     if (opts.body instanceof FormData) {
       calls.push("upload");

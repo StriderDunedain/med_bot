@@ -50,7 +50,19 @@ async function api(env: Env, method: string, body: object) {
 // after an explicit rejection, never after an ambiguous send timeout.
 async function uploadMorning(env: Env, link: string, note: Out) {
   try {
-    const response = await fetch(link, { signal: AbortSignal.timeout(6000) });
+    const signal = AbortSignal.timeout(10000);
+    let response = await fetch(link, { signal });
+    if (
+      response.headers.get("content-type")?.includes("text/html") &&
+      link.startsWith("https://tenor.com/")
+    ) {
+      const html = await response.text();
+      const direct = html.match(
+        /property="og:image"\s+content="(https:\/\/media\d*\.tenor\.com\/[^"]+\.gif)"/i,
+      )?.[1];
+      if (!direct) return 400;
+      response = await fetch(direct, { signal });
+    }
     if (!response.ok || !response.body) return 400;
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -110,7 +122,7 @@ async function send(env: Env, o: Out, panel?: number) {
       animation: o.gif,
       caption: o.text,
     });
-    if (animation.status === 400 && o.gif.startsWith("https://tenor.com/")) {
+    if (animation.status === 400 && o.gif.startsWith("https://")) {
       animation.status = await uploadMorning(env, o.gif, o);
       if (animation.status === 400)
         console.warn("Morning GIF unavailable, sending text");

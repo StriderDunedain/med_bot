@@ -3,7 +3,11 @@ export const morningGifs = [
   ...new Set(
     links
       .split(/\s+/)
-      .filter((link) => /^https:\/\/tenor\.com\/[a-zA-Z0-9]+\.gif$/.test(link)),
+      .filter((link) =>
+        /^https:\/\/(?:tenor\.com\/[a-zA-Z0-9]+|media\d*\.tenor\.com\/(?:m\/)?[\w-]+\/[\w.%-]+)\.gif$/.test(
+          link,
+        ),
+      ),
   ),
 ];
 import { greetings, gifs } from "./messages.ts";
